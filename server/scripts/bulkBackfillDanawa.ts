@@ -5,6 +5,7 @@ import { DanawaHistoricalPriceCollector } from "../integrations/danawa/danawaHis
 import { DanawaPriceHistoryClient } from "../integrations/danawa/danawaPriceHistoryClient";
 import { DanawaProductListClient } from "../integrations/danawa/danawaProductListClient";
 import { DanawaRequestPolicy } from "../integrations/danawa/danawaRequestPolicy";
+import { DanawaIntegrationError } from "../integrations/danawa/danawaErrors";
 import { consoleLogger } from "../logging/logger";
 import { PgPriceHistoryRepository } from "../repositories/priceHistoryRepository";
 import { PgProductRepository } from "../repositories/productRepository";
@@ -57,6 +58,9 @@ main()
       JSON.stringify({
         message: "Danawa bulk backfill failed",
         exceptionType: error instanceof Error ? error.name : typeof error,
+        ...(error instanceof DanawaIntegrationError
+          ? { failureStage: error.stage, httpStatus: error.status }
+          : {}),
       })
     );
     process.exitCode = 1;

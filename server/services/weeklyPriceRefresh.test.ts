@@ -1,5 +1,6 @@
 import { describe, expect, it, vi } from "vitest";
 import { refreshWeeklyPrices } from "./weeklyPriceRefresh";
+import { DanawaIntegrationError } from "../integrations/danawa/danawaErrors";
 const logger = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
 const products = [
   { product_id: "1", external_product_id: "1" },
@@ -103,6 +104,99 @@ describe("weekly refresh", () => {
       ],
     ]);
   });
+  it.each([401, 403, 429])("stops immediately on HTTP %i without marking unattempted products failed", async status => {
+    const collect = vi.fn(async () => {
+      throw new DanawaIntegrationError("HTTP failure", "HTTP", status);
+    });
+    const recordStatus = vi.fn();
+    const saveMonthlyPrices = vi.fn();
+    const summary = await refreshWeeklyPrices(
+      [...products, products[0]],
+      { collect },
+      { recordStatus, saveMonthlyPrices },
+      logger
+    );
+    expect(summary).toMatchObject({
+      totalProducts: 2,
+      processed: 1,
+      failed: 1,
+      successful: 0,
+      unprocessed: 1,
+      aborted: true,
+      abortReason: "SOURCE_ACCESS_OR_RATE_LIMIT",
+    });
+    expect(collect).toHaveBeenCalledTimes(1);
+    expect(recordStatus).toHaveBeenCalledTimes(1);
+    expect(saveMonthlyPrices).not.toHaveBeenCalled();
+  });
+
+  it("stops after five consecutive HTTP failures and preserves unattempted statuses", async () => {
+    const targets = Array.from({ length: 8 }, (_, index) => ({
+      product_id: String(index),
+      external_product_id: String(index),
+    }));
+    const collect = vi.fn(async () => {
+      throw new DanawaIntegrationError("HTTP failure", "HTTP", 503);
+    });
+    const recordStatus = vi.fn();
+    const saveMonthlyPrices = vi.fn();
+    const summary = await refreshWeeklyPrices(
+      targets,
+      { collect },
+      { recordStatus, saveMonthlyPrices },
+      logger
+    );
+    expect(summary).toMatchObject({
+      processed: 5,
+      failed: 5,
+      unprocessed: 3,
+      aborted: true,
+      abortReason: "CONSECUTIVE_HTTP_FAILURES",
+    });
+    expect(collect).toHaveBeenCalledTimes(5);
+    expect(recordStatus).toHaveBeenCalledTimes(5);
+    expect(saveMonthlyPrices).not.toHaveBeenCalled();
+  });
+
+  it("resets consecutive failures after a valid source response", async () => {
+    const targets = Array.from({ length: 9 }, (_, index) => ({
+      product_id: String(index),
+      external_product_id: String(index),
+    }));
+    const collect = vi.fn(async (id: string) => {
+      if (id !== "4")
+        throw new DanawaIntegrationError("HTTP failure", "HTTP", 404);
+      return {
+        prices: [],
+        receivedCount: 0,
+        invalidCount: 0,
+        selectedPeriod: 24 as const,
+        availability: "NO_SOURCE_DATA" as const,
+      };
+    });
+    const summary = await refreshWeeklyPrices(
+      targets,
+      { collect },
+      {
+        recordStatus: vi.fn(),
+        saveMonthlyPrices: vi.fn(async () => ({
+          insertedCount: 0,
+          updatedCount: 0,
+          skippedCount: 0,
+        })),
+      },
+      logger
+    );
+    expect(summary).toMatchObject({
+      processed: 9,
+      successful: 1,
+      failed: 8,
+      unprocessed: 0,
+      aborted: false,
+    });
+    expect(collect).toHaveBeenCalledTimes(9);
+  });
+
   it("stops on database failure", async () => {
     const collect = vi.fn(async () => ({
       prices: [

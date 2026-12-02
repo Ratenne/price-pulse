@@ -32,6 +32,7 @@ export function formatLivePriceStepSummary(
     ["정상 시각 skip", number("timeSkippedProducts")],
     ["실패 단계", code(report.storageStage ?? report.stage)],
     ["실패 유형", code(report.failureType ?? report.errorCode)],
+    ["HTTP 상태 코드", number("httpStatus")],
     ["실패 페이지", number("page")],
     ["외부 상품 ID", code(report.externalProductId)],
     ["내부 상품 ID", code(report.productId)],

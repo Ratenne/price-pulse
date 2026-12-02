@@ -1,6 +1,7 @@
 import type { LivePrices } from "../integrations/danawa/danawaLivePrices.js";
 import { performance } from "node:perf_hooks";
 import { collectionFailure } from "../domain/priceCollection";
+import { DanawaIntegrationError } from "../integrations/danawa/danawaErrors";
 import type { Logger } from "../logging/logger";
 import {
   LivePriceStorageError,
@@ -467,6 +468,9 @@ export async function refreshTrackedLivePriceSnapshot(
       durationsMs: timings(),
       stage,
       exceptionType: error instanceof Error ? error.name : typeof error,
+      ...(error instanceof DanawaIntegrationError
+        ? { failureStage: error.stage, httpStatus: error.status }
+        : {}),
       errorCode: storageError
         ? storageError.failureType
         : isStorageStage

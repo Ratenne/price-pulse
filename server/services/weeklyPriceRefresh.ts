@@ -6,6 +6,9 @@ import {
 } from "../domain/priceCollection";
 import type { PriceHistoryRepository } from "../repositories/priceHistoryRepository";
 import type { Logger } from "../logging/logger";
+import { DanawaIntegrationError } from "../integrations/danawa/danawaErrors";
+
+const MAX_CONSECUTIVE_HTTP_FAILURES = 5;
 
 export interface RefreshProduct {
   product_id: string;
@@ -23,7 +26,12 @@ export async function refreshWeeklyPrices(
   now = new Date()
 ) {
   const currentMonth = koreaYearMonth(now);
+  const totalProducts = new Set(products.map(product => product.product_id)).size;
   const summary = {
+    totalProducts,
+    unprocessed: 0,
+    aborted: false,
+    abortReason: null as string | null,
     processed: 0,
     successful: 0,
     failed: 0,
@@ -35,6 +43,7 @@ export async function refreshWeeklyPrices(
     currentMonth,
   };
   const seen = new Set<string>();
+  let consecutiveHttpFailures = 0;
   for (const product of products) {
     if (seen.has(product.product_id)) continue;
     seen.add(product.product_id);
@@ -42,8 +51,13 @@ export async function refreshWeeklyPrices(
     let collection;
     try {
       collection = await collector.collect(product.external_product_id);
+      consecutiveHttpFailures = 0;
     } catch (error) {
       summary.failed++;
+      const httpFailure =
+        error instanceof DanawaIntegrationError && error.stage === "HTTP";
+      const httpStatus = httpFailure ? error.status : undefined;
+      consecutiveHttpFailures = httpFailure ? consecutiveHttpFailures + 1 : 0;
       await repository.recordStatus(product.product_id, {
         status: "COLLECTION_FAILED",
         reason: collectionFailure(error),
@@ -53,7 +67,29 @@ export async function refreshWeeklyPrices(
         externalProductId: product.external_product_id,
         exceptionType: error instanceof Error ? error.name : typeof error,
         failureStage: collectionFailure(error),
+        httpStatus,
+        consecutiveHttpFailures,
       });
+      // Explicit access/rate restrictions must not trigger another product request.
+      // Other repeated HTTP failures indicate a likely source-wide outage.
+      if (
+        (httpStatus !== undefined && [401, 403, 429].includes(httpStatus)) ||
+        consecutiveHttpFailures >= MAX_CONSECUTIVE_HTTP_FAILURES
+      ) {
+        summary.aborted = true;
+        summary.abortReason =
+          httpStatus !== undefined && [401, 403, 429].includes(httpStatus)
+            ? "SOURCE_ACCESS_OR_RATE_LIMIT"
+            : "CONSECUTIVE_HTTP_FAILURES";
+        logger.error("Weekly Danawa stopped after source failures", {
+          reason: summary.abortReason,
+          httpStatus,
+          consecutiveHttpFailures,
+          processed: summary.processed,
+          unprocessed: totalProducts - summary.processed,
+        });
+        break;
+      }
       continue;
     }
     const resultStatus = completedHistoricalCollection(collection, now);
@@ -78,6 +114,7 @@ export async function refreshWeeklyPrices(
     if (summary.processed % 30 === 0)
       logger.info("Weekly Danawa progress", { ...summary });
   }
+  summary.unprocessed = totalProducts - summary.processed;
   logger.info("Weekly Danawa completed", { ...summary });
   return summary;
 }
