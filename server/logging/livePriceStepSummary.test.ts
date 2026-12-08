@@ -8,6 +8,24 @@ import {
   writeLivePriceStepSummary,
 } from "./livePriceStepSummary";
 
+// Let the real preflight pass in the child process without calling Danawa.
+const preflightMock = `data:text/javascript,${encodeURIComponent(`
+  globalThis.fetch = async () => new Response(\`
+    <input id="totalProductCount" value="1" />
+    <li class="prod_item" id="productItem123">
+      <a href="https://prod.danawa.com/info/?pcode=123" name="productName">GPU</a>
+      <input id="productItem_categoryInfo_123" value="그래픽카드" />
+    </li>
+  \`);
+`)}`;
+const refreshCommand = [
+  "--import",
+  preflightMock,
+  "--import",
+  "tsx",
+  "server/scripts/refreshLivePrices.ts",
+];
+
 describe("live price Actions summary", () => {
   it("shows partial state, independent counts, durations and safe reason counts", () => {
     const result = formatLivePriceStepSummary({
@@ -50,27 +68,25 @@ describe("live price Actions summary", () => {
       const env = Object.fromEntries(
         Object.entries(process.env).filter(([key]) => !key.startsWith("DB_"))
       );
-      const result = spawnSync(
-        process.execPath,
-        ["--import", "tsx", "server/scripts/refreshLivePrices.ts"],
-        {
-          cwd: new URL("../../", import.meta.url),
-          encoding: "utf8",
-          timeout: 10000,
-          env: {
-            ...env,
-            DB_URL: "invalid-secret-sentinel",
-            GITHUB_STEP_SUMMARY: summaryPath,
-          },
-        }
-      );
+      const result = spawnSync(process.execPath, refreshCommand, {
+        cwd: new URL("../../", import.meta.url),
+        encoding: "utf8",
+        timeout: 10000,
+        env: {
+          ...env,
+          DB_URL: "invalid-secret-sentinel",
+          GITHUB_STEP_SUMMARY: summaryPath,
+        },
+      });
       expect(result.error).toBeUndefined();
       expect(result.status).toBe(1);
       expect(result.stdout + result.stderr).not.toContain(
         "invalid-secret-sentinel"
       );
       const summary = readFileSync(summaryPath, "utf8");
-      expect(summary).toContain("FAILED");
+      expect(summary).toContain("PREFLIGHT_SUCCEEDED");
+      expect(summary).toContain("| 실패 단계 | INITIALIZE |");
+      expect(summary).toContain("| 상태 | FAILED |");
       expect(summary).not.toContain("invalid-secret-sentinel");
     } finally {
       try {
@@ -83,24 +99,20 @@ describe("live price Actions summary", () => {
     const env = Object.fromEntries(
       Object.entries(process.env).filter(([key]) => !key.startsWith("DB_"))
     );
-    const result = spawnSync(
-      process.execPath,
-      ["--import", "tsx", "server/scripts/refreshLivePrices.ts"],
-      {
-        cwd: new URL("../../", import.meta.url),
-        encoding: "utf8",
-        timeout: 10000,
-        env: {
-          ...env,
-          DB_URL: "invalid-secret-sentinel",
-          GITHUB_STEP_SUMMARY: path.join(
-            tmpdir(),
-            "pricepulse-missing-parent-nonexistent",
-            "summary"
-          ),
-        },
-      }
-    );
+    const result = spawnSync(process.execPath, refreshCommand, {
+      cwd: new URL("../../", import.meta.url),
+      encoding: "utf8",
+      timeout: 10000,
+      env: {
+        ...env,
+        DB_URL: "invalid-secret-sentinel",
+        GITHUB_STEP_SUMMARY: path.join(
+          tmpdir(),
+          "pricepulse-missing-parent-nonexistent",
+          "summary"
+        ),
+      },
+    });
     expect(result.error).toBeUndefined();
     expect(result.status).toBe(1);
     expect(result.stdout + result.stderr).toContain(

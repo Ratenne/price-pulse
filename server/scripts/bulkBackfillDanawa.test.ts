@@ -9,7 +9,13 @@ vi.mock("../config/database", () => ({
   getDatabasePool: mocks.pool,
   closeDatabasePool: mocks.close,
 }));
-vi.mock("../services/danawaBulkBackfillService", async importOriginal => {
+vi.mock("../integrations/danawa/danawaPreflight", async (importOriginal) => ({
+  ...(await importOriginal<
+    typeof import("../integrations/danawa/danawaPreflight")
+  >()),
+  runDanawaPreflight: async () => ({}),
+}));
+vi.mock("../services/danawaBulkBackfillService", async (importOriginal) => {
   const actual =
     await importOriginal<
       typeof import("../services/danawaBulkBackfillService")

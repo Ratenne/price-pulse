@@ -2,18 +2,21 @@ name: Diagnose Danawa Connectivity
 
 on:
   workflow_dispatch:
-  push:
-    branches:
-      - main
-    paths:
-      - "server/scripts/diagnoseDanawa.ts"
-      - ".github/workflows/diagnose-danawa.yml"
+    inputs:
+      target:
+        description: Danawa endpoint to check
+        type: choice
+        default: ALL
+        options:
+          - ALL
+          - PRODUCT_LIST
+          - PRICE_HISTORY
 
 permissions:
   contents: read
 
 concurrency:
-  group: danawa-connectivity-diagnostic
+  group: danawa-data-collection
   cancel-in-progress: false
 
 jobs:
@@ -28,4 +31,6 @@ jobs:
           package-manager-cache: false
       - run: corepack enable && corepack prepare pnpm@10.34.4 --activate
       - run: pnpm install --frozen-lockfile
-      - run: pnpm exec tsx server/scripts/diagnoseDanawa.ts
+      - run: pnpm exec tsx server/scripts/diagnoseDanawa.ts "$DANAWA_DIAGNOSTIC_TARGET"
+        env:
+          DANAWA_DIAGNOSTIC_TARGET: ${{ inputs.target }}

@@ -1,9 +1,17 @@
 import { performance } from "node:perf_hooks";
 import { getDatabasePool, closeDatabasePool } from "../config/database.js";
 import {
+  DANAWA_LIVE_LIST_COUNT,
+  DANAWA_LIVE_REQUEST_OPTIONS,
   fetchLivePrices,
   readSelectedLivePrices,
 } from "../integrations/danawa/danawaLivePrices.js";
+import { DanawaProductListClient } from "../integrations/danawa/danawaProductListClient.js";
+import {
+  reuseDanawaPreflightPage,
+  runDanawaPreflight,
+} from "../integrations/danawa/danawaPreflight.js";
+import { DanawaRequestPolicy } from "../integrations/danawa/danawaRequestPolicy.js";
 import { PgLivePriceSnapshotRepository } from "../repositories/livePriceSnapshotRepository.js";
 import {
   livePriceExitCode,
@@ -28,7 +36,27 @@ async function main() {
     },
   };
   try {
+    report.stage = "PREFLIGHT";
+    const preflight = await runDanawaPreflight({
+      workflow: "Refresh Live Prices",
+      target: "PRODUCT_LIST",
+      listCount: DANAWA_LIVE_LIST_COUNT,
+      ...DANAWA_LIVE_REQUEST_OPTIONS,
+    });
+    if (!preflight) {
+      report.failureType = "CONNECTIVITY";
+      return;
+    }
+
+    report.stage = "INITIALIZE";
     const repository = new PgLivePriceSnapshotRepository(getDatabasePool());
+    const list = reuseDanawaPreflightPage(
+      new DanawaProductListClient(
+        new DanawaRequestPolicy(DANAWA_LIVE_REQUEST_OPTIONS),
+        DANAWA_LIVE_LIST_COUNT
+      ),
+      preflight.productPage
+    );
     const missingMode = process.argv.includes("--missing-history");
     const summary = await refreshTrackedLivePriceSnapshot(
       missingMode
@@ -36,8 +64,8 @@ async function main() {
             prices: new Map(),
             checkedAt: new Date().toISOString(),
           })
-        : fetchLivePrices,
-      readSelectedLivePrices,
+        : () => fetchLivePrices(list),
+      (products) => readSelectedLivePrices(products, list),
       repository,
       logger,
       missingMode ? () => repository.findProductsWithoutHistory() : undefined

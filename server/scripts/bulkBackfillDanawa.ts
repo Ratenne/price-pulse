@@ -3,6 +3,11 @@ import { createDanawaBulkBackfillConfig } from "../config/danawaBackfill";
 import { DANAWA_GPU_CATEGORY } from "../integrations/danawa/danawaCategory";
 import { DanawaHistoricalPriceCollector } from "../integrations/danawa/danawaHistoricalPriceCollector";
 import { DanawaPriceHistoryClient } from "../integrations/danawa/danawaPriceHistoryClient";
+import {
+  reuseDanawaPreflightHistory,
+  reuseDanawaPreflightPage,
+  runDanawaPreflight,
+} from "../integrations/danawa/danawaPreflight";
 import { DanawaProductListClient } from "../integrations/danawa/danawaProductListClient";
 import { DanawaRequestPolicy } from "../integrations/danawa/danawaRequestPolicy";
 import { DanawaIntegrationError } from "../integrations/danawa/danawaErrors";
@@ -17,6 +22,18 @@ import {
 
 async function main(): Promise<void> {
   const config = createDanawaBulkBackfillConfig();
+  const preflight = await runDanawaPreflight({
+    workflow: "Discover Danawa Products",
+    target: "ALL",
+    listCount: config.listCount,
+    requestDelayMs: config.requestDelayMs,
+    timeoutMs: config.requestTimeoutMs,
+  });
+  if (!preflight) {
+    process.exitCode = 1;
+    return;
+  }
+
   const policy = new DanawaRequestPolicy({
     requestDelayMs: config.requestDelayMs,
     retryCount: config.retryCount,
@@ -25,11 +42,17 @@ async function main(): Promise<void> {
   });
   const pool = getDatabasePool();
   const service = new DanawaBulkBackfillService(
-    new DanawaProductListClient(policy, config.listCount),
+    reuseDanawaPreflightPage(
+      new DanawaProductListClient(policy, config.listCount),
+      preflight.productPage
+    ),
     new PgProductRepository(pool),
-    new DanawaHistoricalPriceCollector(
-      new DanawaPriceHistoryClient({ requestPolicy: policy }),
-      consoleLogger
+    reuseDanawaPreflightHistory(
+      new DanawaHistoricalPriceCollector(
+        new DanawaPriceHistoryClient({ requestPolicy: policy }),
+        consoleLogger
+      ),
+      preflight.history
     ),
     new PgPriceHistoryRepository(pool),
     consoleLogger,
@@ -53,7 +76,7 @@ async function main(): Promise<void> {
 }
 
 main()
-  .catch(error => {
+  .catch((error) => {
     console.error(
       JSON.stringify({
         message: "Danawa bulk backfill failed",

@@ -2,14 +2,14 @@ name: Refresh Danawa Prices
 
 on:
   schedule:
-    - cron: "7 */3 * * *" #Runs at 7 minutes past the hour, every 3 hours
+    - cron: "7 18 * * 0" # Monday 03:07 KST
   workflow_dispatch:
 
 permissions:
   contents: read
 
 concurrency:
-  group: danawa-weekly-refresh
+  group: danawa-data-collection
   cancel-in-progress: false
 
 jobs:

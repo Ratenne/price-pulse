@@ -28,13 +28,17 @@ export interface LivePrices {
 
 // Coalesce only overlapping requests, never reuse completed price results.
 let inFlight: Promise<LivePrices> | undefined;
-const policy = new DanawaRequestPolicy({
+export const DANAWA_LIVE_REQUEST_OPTIONS = {
   requestDelayMs: 1000,
   retryCount: 1,
   retryBackoffMs: 2000,
   timeoutMs: 8000,
-});
-const client = new DanawaProductListClient(policy, 100);
+};
+export const DANAWA_LIVE_LIST_COUNT = 100;
+const client = new DanawaProductListClient(
+  new DanawaRequestPolicy(DANAWA_LIVE_REQUEST_OPTIONS),
+  DANAWA_LIVE_LIST_COUNT
+);
 
 export async function fetchLivePrices(
   list: Pick<DanawaProductListClient, "fetchPage"> = client
