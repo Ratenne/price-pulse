@@ -13,7 +13,7 @@
 1. GitHub 저장소의 `production` Environment를 생성합니다.
 2. Environment에 Required reviewer를 지정합니다.
 3. 다음 GitHub Actions secrets를 등록합니다.
-   - `VERCEL_TOKEN`
+   - `VERCEL_TOKEN` (배포 대상 Vercel 프로젝트 범위의 액세스 토큰)
    - `VERCEL_ORG_ID`
    - `VERCEL_PROJECT_ID`
 4. Vercel 프로젝트가 GitHub 저장소와 연결되어 있어야 합니다.
@@ -38,7 +38,7 @@ Vercel Git Integration에서 Pull Request Preview Deployment를 활성화합니�
 2. `Run workflow`에서 검증된 Git ref를 입력합니다.
 3. `production` Environment 승인 요청을 검토합니다.
 4. 승인 후 타입 검사와 테스트가 다시 실행됩니다.
-5. Vercel prebuilt Production 배포가 실행됩니다.
+5. Vercel 배포 API가 검증한 커밋 SHA를 Production으로 빌드합니다. Actions는 빌드가 완료되고 운영 도메인이 배정될 때까지 기다립니다.
 6. 출력된 Production URL에서 smoke test를 수행합니다.
 
 ## 배포 후 점검

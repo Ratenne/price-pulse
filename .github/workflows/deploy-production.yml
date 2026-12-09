@@ -28,6 +28,7 @@ jobs:
         uses: actions/checkout@v6
         with:
           ref: ${{ inputs.ref }}
+          persist-credentials: false
 
       - name: Set up Node.js
         uses: actions/setup-node@v6
@@ -48,16 +49,93 @@ jobs:
           pnpm run check
           pnpm run test
 
-      - name: Pull Vercel project settings
-        run: pnpm dlx vercel@58.9.1 pull --yes --environment=production --token="$VERCEL_TOKEN"
+      - name: Deploy verified commit through the Vercel API
         env:
           VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
           VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
           VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          PRODUCTION_DOMAIN: price-pulse.ravirgo.com
+        run: |
+          export DEPLOY_SHA="$(git rev-parse HEAD)"
+          export DEPLOY_REF="$(git symbolic-ref --quiet --short HEAD || git rev-parse HEAD)"
+          node --input-type=module <<'JS'
+          import { setTimeout as wait } from "node:timers/promises";
 
-      - name: Deploy production release
-        run: pnpm dlx vercel@58.9.1 deploy --prod --yes --token="$VERCEL_TOKEN"
-        env:
-          VERCEL_TOKEN: ${{ secrets.VERCEL_TOKEN }}
-          VERCEL_ORG_ID: ${{ secrets.VERCEL_ORG_ID }}
-          VERCEL_PROJECT_ID: ${{ secrets.VERCEL_PROJECT_ID }}
+          const {
+            VERCEL_TOKEN, VERCEL_ORG_ID, VERCEL_PROJECT_ID, PRODUCTION_DOMAIN,
+            GITHUB_REPOSITORY_ID, DEPLOY_SHA, DEPLOY_REF,
+          } = process.env;
+          if (!VERCEL_TOKEN || !VERCEL_ORG_ID || !VERCEL_PROJECT_ID ||
+              !GITHUB_REPOSITORY_ID || !/^[a-f0-9]{40}$/.test(DEPLOY_SHA ?? "")) {
+            throw new Error("Missing Vercel configuration or valid Git commit");
+          }
+
+          async function request(path, query, body) {
+            const url = new URL(path, "https://api.vercel.com");
+            url.search = new URLSearchParams({ teamId: VERCEL_ORG_ID, ...query });
+            const response = await fetch(url, {
+              method: body ? "POST" : "GET",
+              headers: {
+                Authorization: `Bearer ${VERCEL_TOKEN}`,
+                ...(body && { "Content-Type": "application/json" }),
+              },
+              body: body && JSON.stringify(body),
+              redirect: "error",
+              signal: AbortSignal.timeout(15_000),
+            });
+            if (!response.ok) {
+              const result = await response.json().catch(() => null);
+              const code = result?.error?.code;
+              const detail = typeof code === "string" && /^[a-z0-9_]+$/i.test(code)
+                ? ` (${code})`
+                : "";
+              throw new Error(`Vercel API returned HTTP ${response.status}${detail}`);
+            }
+            return response.json();
+          }
+
+          // Project-scoped tokens can target the deployment API directly.
+          const created = await request("/v13/deployments", { forceNew: "1" }, {
+            name: "price-pulse-demo",
+            project: VERCEL_PROJECT_ID,
+            target: "production",
+            gitSource: {
+              type: "github",
+              repoId: GITHUB_REPOSITORY_ID,
+              ref: DEPLOY_REF,
+              sha: DEPLOY_SHA,
+            },
+          });
+          if (typeof created.id !== "string" || !/^dpl_[a-z0-9]+$/i.test(created.id)) {
+            throw new Error("Vercel did not return a deployment ID");
+          }
+          console.log(`Vercel deployment ${created.id} created for ${DEPLOY_SHA}`);
+
+          const deadline = Date.now() + 12 * 60_000;
+          let previousState;
+          while (Date.now() < deadline) {
+            const deployment = await request(
+              `/v13/deployments/${created.id}`,
+              { withGitRepoInfo: "true" }
+            );
+            const state = deployment.readyState;
+            if (state !== previousState) {
+              console.log(`Vercel deployment state: ${state}`);
+              previousState = state;
+            }
+            if (state === "ERROR" || state === "CANCELED" || deployment.aliasError) {
+              throw new Error(`Vercel deployment ${created.id} failed to reach production`);
+            }
+            if (state === "READY" && deployment.aliasAssigned === true &&
+                deployment.alias?.includes(PRODUCTION_DOMAIN)) {
+              const sha = deployment.gitSource?.sha ?? deployment.meta?.githubCommitSha;
+              if (deployment.target !== "production" || sha !== DEPLOY_SHA) {
+                throw new Error("Vercel deployed a different target or Git commit");
+              }
+              console.log(`Production is ready at https://${PRODUCTION_DOMAIN}`);
+              process.exit(0);
+            }
+            await wait(5_000);
+          }
+          throw new Error(`Timed out waiting for Vercel deployment ${created.id} to serve production`);
+          JS
